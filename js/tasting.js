@@ -148,3 +148,84 @@ export function wheelSVG(groups, selectedKey, counts, centerLabel, total) {
     <text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="11" fill="#8d968f" pointer-events="none">${total} gekozen</text>`;
   return `<svg width="290" height="290" viewBox="0 0 340 340" role="group" aria-label="Aromawiel">${out}</svg>`;
 }
+
+// ---------------------------------------------------------------------------
+// Hint: welke aroma's horen bij deze wijn?
+// ---------------------------------------------------------------------------
+// Typische aroma's per druif (namen uit GROUPS). De eerste drie zijn de
+// "kernaroma's": die moet je er echt uit kunnen halen.
+const GRAPE_AROMAS = {
+  Chardonnay: ['Appel', 'Citroen', 'Boter', 'Vanille', 'Perzik', 'Toast'],
+  'Sauvignon Blanc': ['Kruisbes', 'Grapefruit', 'Gras', 'Passievrucht', 'Groene paprika'],
+  Riesling: ['Citroen', 'Perzik', 'Kerosine', 'Natte steen', 'Appel', 'Honing'],
+  'Chenin Blanc': ['Kweepeer', 'Appel', 'Honing', 'Peer', 'Wol'],
+  'Pinot Gris': ['Peer', 'Appel', 'Honing', 'Kruidnagel'],
+  Gewürztraminer: ['Lychee', 'Roos', 'Gember', 'Perzik'],
+  Viognier: ['Abrikoos', 'Perzik', 'Viooltje', 'Bloesem'],
+  'Grüner Veltliner': ['Witte peper', 'Grapefruit', 'Appel', 'Groene paprika'],
+  Albariño: ['Citroen', 'Perzik', 'Grapefruit', 'Natte steen'],
+  Muscat: ['Druif', 'Roos', 'Perzik', 'Sinaasappelschil'],
+  Sémillon: ['Honing', 'Perzik', 'Citroen', 'Marmelade'],
+  Glera: ['Appel', 'Peer', 'Bloesem'],
+  'Pinot Noir': ['Rode kers', 'Framboos', 'Aardbei', 'Bosgrond', 'Paddenstoel'],
+  'Cabernet Sauvignon': ['Zwarte bes', 'Ceder', 'Groene paprika', 'Vanille', 'Tabak'],
+  Merlot: ['Rode pruim', 'Zwarte kers', 'Chocolade', 'Vanille'],
+  'Cabernet Franc': ['Framboos', 'Groene paprika', 'Potlood', 'Viooltje'],
+  Syrah: ['Zwarte peper', 'Braam', 'Blauwe bes', 'Rook', 'Viooltje'],
+  Grenache: ['Aardbei', 'Framboos', 'Zwarte peper', 'Kruidnagel'],
+  Tempranillo: ['Zwarte kers', 'Leer', 'Tabak', 'Vanille', 'Kokos'],
+  Sangiovese: ['Rode kers', 'Rode pruim', 'Tabak', 'Leer', 'Viooltje'],
+  Nebbiolo: ['Rode kers', 'Roos', 'Teer', 'Leer', 'Viooltje'],
+  Barbera: ['Zwarte kers', 'Rode kers', 'Rode pruim'],
+  Malbec: ['Blauwe pruim', 'Braam', 'Viooltje', 'Chocolade'],
+  Gamay: ['Aardbei', 'Framboos', 'Banaan', 'Viooltje'],
+  Zweigelt: ['Zwarte kers', 'Zwarte peper', 'Rode kers'],
+  Primitivo: ['Gedroogde pruim', 'Zwarte kers', 'Vijg', 'Zoethout'],
+  Mourvèdre: ['Braam', 'Leer', 'Wild', 'Zwarte peper'],
+  Carménère: ['Groene paprika', 'Zwarte kers', 'Zwarte peper'],
+  Pinotage: ['Braam', 'Rook', 'Banaan'],
+};
+
+const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * hintFor({grapes, flavorProfile}, type) ->
+ *   { items: [{aroma, group, groupKey, key}], source }
+ * Alleen aroma's die in het wiel van dit wijntype voorkomen.
+ */
+export function hintFor(info, type) {
+  const groups = groupsFor(type);
+  const where = new Map(); // aroma -> groep
+  for (const g of groups) for (const a of g.aromas) where.set(fold(a), { aroma: a, group: g.label, groupKey: g.key });
+
+  const fromProfile = [];
+  for (const raw of (info && info.flavorProfile) || []) {
+    const f = fold(raw);
+    for (const [k, v] of where) {
+      if ((f === k || f.includes(k)) && !fromProfile.some((x) => x.aroma === v.aroma)) fromProfile.push(v);
+    }
+  }
+  const fromGrape = [];
+  const grapes = String((info && info.grapeVariety) || '').split(/[,&]/).map((x) => x.trim()).filter(Boolean);
+  const keyFromGrape = [];
+  for (const gr of grapes) {
+    (GRAPE_AROMAS[gr] || []).forEach((a, i) => {
+      const v = where.get(fold(a));
+      if (v && !fromGrape.some((x) => x.aroma === v.aroma)) {
+        fromGrape.push(v);
+        if (i < 3) keyFromGrape.push(v.aroma);
+      }
+    });
+  }
+  const keys = new Set(fromProfile.length ? fromProfile.map((x) => x.aroma) : keyFromGrape);
+  if (fromProfile.length) keyFromGrape.slice(0, 2).forEach((a) => keys.add(a));
+  const seen = new Set();
+  const items = [];
+  for (const v of [...fromProfile, ...fromGrape]) {
+    if (seen.has(v.aroma)) continue;
+    seen.add(v.aroma);
+    items.push({ ...v, key: keys.has(v.aroma) });
+  }
+  items.sort((a, b) => Number(b.key) - Number(a.key));
+  return { items, source: fromProfile.length ? 'profiel' : 'druif' };
+}

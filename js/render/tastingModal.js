@@ -10,6 +10,7 @@ import {
   groupsFor,
   countsByGroup,
   wheelSVG,
+  hintFor,
 } from '../tasting.js';
 
 const STEP_INDEX = { 1: 0, 2: 1, 3: 2, '3b': 2, 4: 3 };
@@ -56,19 +57,42 @@ function starsHTML(rating, interactive) {
 
 export { starsHTML };
 
+function hintBlock(t) {
+  const h = hintFor(t.hintInfo, t.appearance.type);
+  if (!h.items.length) {
+    return `<div class="ts-hint"><div class="ts-hint-head">Geen hint beschikbaar voor deze wijn.</div></div>`;
+  }
+  const chips = h.items
+    .map(
+      (i) =>
+        `<button type="button" class="ts-hint-chip ${i.key ? 'key' : ''}" data-action="tasting-group" data-value="${i.groupKey}">${i.key ? '&#9733; ' : ''}${escapeHtml(i.aroma)}<small>${escapeHtml(i.group)}</small></button>`
+    )
+    .join('');
+  return `<div class="ts-hint">
+    <div class="ts-hint-head">Dit zit er typisch in${h.source === 'profiel' ? ' (volgens het smaakprofiel van deze wijn)' : ' (typisch voor de druif)'}.<br><strong>&#9733; = moet je er echt uit halen.</strong> Tik op een aroma om naar het vak te gaan.</div>
+    <div class="ts-hint-chips">${chips}</div>
+  </div>`;
+}
+
+function hintToggle(t) {
+  return `<button type="button" class="ts-hintbtn ${t.hint ? 'on' : ''}" data-action="tasting-hint">&#128161; Hint${t.hint ? ' verbergen' : ''}</button>${t.hint ? hintBlock(t) : ''}`;
+}
+
 function wheelBlock(t, key, aromaList, centerLabel) {
   const groups = groupsFor(t.appearance.type);
+  const hintMap = t.hint ? new Map(hintFor(t.hintInfo, t.appearance.type).items.map((i) => [i.aroma, i.key])) : new Map();
   const sel = groups.find((g) => g.key === t.groupKey) || groups[0];
   const counts = countsByGroup(groups, t[key].aromas);
   const total = t[key].aromas.length;
   return `
+    ${hintToggle(t)}
     <div class="ts-wheel">${wheelSVG(groups, sel.key, counts, centerLabel, total)}</div>
     <div class="ts-label">${escapeHtml(sel.label.toUpperCase())}: WAT ${key === 'nose' ? 'RUIK' : 'PROEF'} JE?</div>
     <div class="ts-chips">
       ${sel.aromas
         .map(
           (a) =>
-            `<button type="button" class="ts-chip ${t[key].aromas.includes(a) ? 'on' : ''}" data-action="tasting-aroma" data-list="${key}" data-value="${escapeHtml(a)}">${escapeHtml(a)}</button>`
+            `<button type="button" class="ts-chip ${t[key].aromas.includes(a) ? 'on' : ''} ${hintMap.has(a) ? (hintMap.get(a) ? 'hint key' : 'hint') : ''}" data-action="tasting-aroma" data-list="${key}" data-value="${escapeHtml(a)}">${escapeHtml(a)}</button>`
         )
         .join('')}
     </div>`;

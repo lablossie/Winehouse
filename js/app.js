@@ -579,6 +579,11 @@ function openTasting(historyId, step) {
     fromStart: step === 'start',
     label: `${entry.name} · ${entry.vintage}`,
     groupKey: null,
+    hint: false,
+    hintInfo: {
+      grapeVariety: (wine && wine.grapeVariety) || entry.grapeVariety || '',
+      flavorProfile: (wine && wine.flavorProfile) || entry.flavorProfile || [],
+    },
     ...normalizeTasting(entry.tasting, type),
   };
   render();
@@ -645,6 +650,9 @@ function handleTastingAction(action, el) {
       break;
     case 'tasting-set':
       setTastingValue(el.dataset.path, el.dataset.value, el);
+      break;
+    case 'tasting-hint':
+      t.hint = !t.hint;
       break;
     case 'tasting-group':
       t.groupKey = el.dataset.value;

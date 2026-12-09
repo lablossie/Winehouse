@@ -179,6 +179,8 @@ export function markDrunk(id) {
     country: item.country,
     region: item.region,
     color: item.color,
+    grapeVariety: item.grapeVariety || '',
+    flavorProfile: item.flavorProfile || [],
     date: dateStr,
   };
   state.history.unshift(entry);
