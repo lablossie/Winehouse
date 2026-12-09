@@ -5,6 +5,20 @@ import { grapePickerHTML } from './grapePicker.js';
 export function reviewModalHTML(ui) {
   const r = ui.review;
   if (!r) return '';
+  const estates = (r.estates || [])
+    .map(
+      (g, i) => `
+      <div class="rv-row">
+        <div class="rv-title"><strong>Is dit hetzelfde wijnhuis?</strong><small>${g.names.map((n) => `${escapeHtml(n.name)} (${n.count})`).join(' · ')}</small></div>
+        <div class="field"><label>Samenvoegen onder</label>
+          <select data-review-estate="${i}">
+            ${g.names.map((n) => `<option value="${escapeHtml(n.name)}" ${g.target === n.name ? 'selected' : ''}>${escapeHtml(n.name)}</option>`).join('')}
+            <option value="" ${g.target === '' ? 'selected' : ''}>Laten zoals het is (verschillende huizen)</option>
+          </select>
+        </div>
+      </div>`
+    )
+    .join('');
   const rows = r.rows
     .map(
       (row, i) => `
@@ -21,8 +35,9 @@ export function reviewModalHTML(ui) {
   return `
     <div class="modal-backdrop" data-action="review-backdrop">
       <div class="modal">
-        <h3>Streek en druif controleren</h3>
-        <p class="rv-intro">Bij deze wijnen past de streek of druif niet in de vaste lijst. Kies de juiste, of laat het staan met "Anders…".</p>
+        <h3>Wijnen controleren</h3>
+        <p class="rv-intro">Wijnhuizen met bijna dezelfde naam kun je samenvoegen. Bij de wijnen hieronder past de streek of druif niet in de vaste lijst: kies de juiste, of laat het staan met "Anders…".</p>
+        ${estates}
         ${rows}
         <div class="modal-actions">
           <button class="btn-secondary" data-action="review-close">Annuleren</button>

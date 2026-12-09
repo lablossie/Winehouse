@@ -25,6 +25,7 @@ import { typeForColor, normalizeTasting, groupsFor } from './tasting.js';
 import { OTHER, normalizeRegion, regionOptionsHTML, regionNames, regionNeedsReview } from './regions.js';
 import { parseGrapes, grapeNeedsReview, knownGrapeString } from './grapes.js';
 import { grapePickerInner } from './render/grapePicker.js';
+import { estateGroups } from './estates.js';
 import { reviewModalHTML } from './render/reviewModal.js';
 
 const ui = {
@@ -244,7 +245,7 @@ window.addEventListener('popstate', (e) => {
 });
 
 const needsReview = (w) => regionNeedsReview(w) || grapeNeedsReview(w);
-const reviewCount = () => state.inventory.filter(needsReview).length;
+const reviewCount = () => state.inventory.filter(needsReview).length + estateGroups(state.inventory).length;
 
 function render() {
   const focused = document.activeElement;
@@ -298,7 +299,7 @@ function render() {
 
     ${
       !ui.detailId && reviewCount() > 0
-        ? `<button class="review-banner" data-action="open-review"><span>&#9888; Streek of druif controleren bij ${reviewCount()} ${reviewCount() === 1 ? 'wijn' : 'wijnen'}</span><span>&rsaquo;</span></button>`
+        ? `<button class="review-banner" data-action="open-review"><span>&#9888; Wijnen controleren: ${reviewCount()} ${reviewCount() === 1 ? 'punt' : 'punten'} (streek, druif, wijnhuis)</span><span>&rsaquo;</span></button>`
         : ''
     }
 
@@ -734,6 +735,7 @@ function applyGrapeChange(picker, fn) {
 
 function openReview() {
   ui.review = {
+    estates: estateGroups(state.inventory),
     rows: state.inventory.filter(needsReview).map((w) => ({
       id: w.id,
       name: w.name,
@@ -748,6 +750,12 @@ function openReview() {
 }
 
 function saveReview() {
+  for (const g of ui.review.estates || []) {
+    if (!g.target) continue;
+    for (const w of state.inventory.filter((x) => x.country === g.country && g.names.some((n) => n.name === x.estate) && x.estate !== g.target)) {
+      updateWine(w.id, { estate: g.target });
+    }
+  }
   for (const row of ui.review.rows) {
     const custom = !!row.region && !regionNames(row.country).includes(row.region);
     updateWine(row.id, { country: row.country, region: row.region, grapeVariety: row.grapeVariety, regionCustom: custom });
@@ -1023,6 +1031,10 @@ appEl.addEventListener('change', (e) => {
     if (v === '__other') v = (window.prompt('Welke druif? (die niet in de lijst staat)') || '').trim();
     if (v) applyGrapeChange(picker, (list) => (list.includes(v) ? list : [...list, v]));
     else applyGrapeChange(picker, (list) => list);
+    return;
+  }
+  if (t.dataset && t.dataset.reviewEstate !== undefined && ui.review) {
+    ui.review.estates[Number(t.dataset.reviewEstate)].target = t.value;
     return;
   }
   if (t.dataset && t.dataset.reviewField && ui.review) {

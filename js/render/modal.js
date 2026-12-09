@@ -100,7 +100,8 @@ export function modalHTML(ui, state) {
         </div>
         <div class="field">
           <label>Domein</label>
-          <input id="f-estate" placeholder="bv. Meyer-Näkel" value="${val('estate', '')}">
+          <input id="f-estate" list="estate-list" autocomplete="off" placeholder="bv. Meyer-Näkel" value="${val('estate', '')}">
+          <datalist id="estate-list">${[...new Set((state.inventory || []).map((w) => w.estate).filter(Boolean))].sort().map((e) => `<option value="${escapeHtml(e)}"></option>`).join('')}</datalist>
         </div>
         <div class="field">
           <label>Naam</label>
