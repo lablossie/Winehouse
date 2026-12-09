@@ -21,10 +21,22 @@ export function tokens(s) {
     .filter(Boolean);
 }
 
+import { GRAPES, parseGrapes } from './grapes.js';
+
+// Andere namen van de druiven van deze wijn (Pinot Noir -> Spätburgunder, Pinot Nero…)
+function grapeAliasTokens(w) {
+  const out = [];
+  for (const name of parseGrapes(w.grapeVariety).known) {
+    const g = GRAPES.find((x) => x.name === name);
+    if (g) for (const a of g.aliases) out.push(...tokens(a));
+  }
+  return out;
+}
+
 function wineTokens(w) {
   return {
     main: [...tokens(w.name), ...tokens(w.estate)],
-    other: [...tokens(w.grapeVariety), ...tokens(w.region), ...tokens(w.country), ...tokens(w.classification), ...tokens(w.vintage)],
+    other: [...tokens(w.grapeVariety), ...grapeAliasTokens(w), ...tokens(w.region), ...tokens(w.country), ...tokens(w.classification), ...tokens(w.vintage)],
   };
 }
 

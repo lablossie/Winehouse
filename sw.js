@@ -1,4 +1,4 @@
-const CACHE_NAME = 'winecellar-v12-nl';
+const CACHE_NAME = 'winecellar-v13-nl';
 const ASSETS = [
   './index.html',
   './manifest.json',
