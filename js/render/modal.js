@@ -1,6 +1,7 @@
 import { escapeHtml } from '../utils.js';
 import { countryOptionsHTML, regionOptionsHTML } from '../regions.js';
 import { photoSrc } from '../photos.js';
+import { grapePickerHTML } from './grapePicker.js';
 
 const CLASSIFICATION_OPTIONS = [
   'Q.b.A. trocken',
@@ -117,7 +118,8 @@ export function modalHTML(ui, state) {
         </div>
         <div class="field">
           <label>Druivenras</label>
-          <input id="f-grape" placeholder="bv. Spätburgunder" value="${val('grapeVariety', 'Spätburgunder')}">
+          <input type="hidden" id="f-grape" value="${val('grapeVariety', 'Pinot Noir')}">
+          ${grapePickerHTML(isEdit ? item.grapeVariety : f.grapeVariety !== undefined ? f.grapeVariety : 'Pinot Noir', 'form')}
         </div>
         <div class="field-row">
           <div class="field">

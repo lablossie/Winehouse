@@ -1,4 +1,5 @@
 import { normalizeCountry, normalizeRegion } from './regions.js';
+import { knownGrapeString } from './grapes.js';
 
 const COLOR_OPTIONS = ['White', 'Rosé', 'Red'];
 
@@ -10,7 +11,7 @@ export function toDraftItem(raw) {
     estate: raw.estate || '',
     name: raw.name || '',
     vintage: raw.vintage || '',
-    grapeVariety: raw.grapeVariety || '',
+    grapeVariety: knownGrapeString(raw.grapeVariety),
     color: COLOR_OPTIONS.includes(raw.color) ? raw.color : 'Red',
     sparkling: raw.sparkling === true,
     classification: raw.classification || 'not stated on label',

@@ -244,3 +244,10 @@ export function regionListForPrompt(country) {
   if (c && REGIONS[c]) return `${c}: ${regionNames(c).join(', ')}`;
   return Object.entries(REGIONS).map(([k, v]) => `${k}: ${v.map((r) => r[0]).join(', ')}`).join('\n');
 }
+
+/** Past de streek van deze wijn niet in de vaste lijst van het land? (Eigen keuze via "Anders…" telt niet mee.) */
+export function regionNeedsReview(w) {
+  if (w.regionCustom) return false;
+  if (!REGIONS[w.country]) return false;
+  return !w.region || !regionNames(w.country).includes(w.region);
+}

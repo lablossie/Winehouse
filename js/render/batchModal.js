@@ -1,5 +1,6 @@
 import { escapeHtml } from '../utils.js';
 import { countryOptionsHTML, regionOptionsHTML } from '../regions.js';
+import { grapePickerHTML } from './grapePicker.js';
 
 const COLOR_OPTIONS = ['White', 'Rosé', 'Red'];
 const COLOR_LABEL_NL = { White: 'Wit', 'Rosé': 'Rosé', Red: 'Rood' };
@@ -46,7 +47,7 @@ export function batchModalHTML(ui) {
           <div class="batch-mini-field"><label>Aantal</label><input type="number" min="1" data-batch-field="quantity" data-index="${i}" value="${escapeHtml(b.quantity)}"></div>
         </div>
         <div class="batch-mini-row">
-          <div class="batch-mini-field"><label>Druivenras</label><input data-batch-field="grapeVariety" data-index="${i}" value="${escapeHtml(b.grapeVariety)}"></div>
+          <div class="batch-mini-field"><label>Druivenras</label>${grapePickerHTML(b.grapeVariety, 'batch', i)}</div>
           <div class="batch-mini-field"><label>Prijs &euro;</label><input type="number" step="0.01" data-batch-field="price" data-index="${i}" value="${escapeHtml(b.price)}"></div>
         </div>
         <div class="batch-mini-row">

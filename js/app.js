@@ -22,7 +22,10 @@ import { lookupModalHTML } from './render/lookupModal.js';
 import { renderSearchResults } from './render/searchResults.js';
 import { searchWines, matchRecognized } from './search.js';
 import { typeForColor, normalizeTasting, groupsFor } from './tasting.js';
-import { OTHER, normalizeRegion, regionOptionsHTML } from './regions.js';
+import { OTHER, normalizeRegion, regionOptionsHTML, regionNames, regionNeedsReview } from './regions.js';
+import { parseGrapes, grapeNeedsReview, knownGrapeString } from './grapes.js';
+import { grapePickerInner } from './render/grapePicker.js';
+import { reviewModalHTML } from './render/reviewModal.js';
 
 const ui = {
   activeTab: 'stock',
@@ -40,6 +43,7 @@ const ui = {
   newPhoto: '',
   tasting: null, // proefnotitie in uitvoering (zie openTasting)
   lookup: null, // zoekresultaat van een fles-foto (zie handleLookupPhoto)
+  review: null, // controle van streek/druif (zie openReview)
   detailId: null,
   pairingModalOpen: false,
   pairingQuery: '',
@@ -107,6 +111,8 @@ function currentChain() {
     withModal('pairing');
   } else if (ui.lookup) {
     withModal('lookup');
+  } else if (ui.review) {
+    withModal('review');
   }
   return chain;
 }
@@ -140,6 +146,7 @@ function applySnapshot(sn) {
   ui.pairingStatus = null;
   ui.pairingResults = [];
   ui.lookup = null;
+  ui.review = null;
   // Terug binnen een proefnotitie: naar de vorige stap, niet meteen afsluiten.
   if (sn.modal && sn.modal.startsWith('tasting:') && ui.tasting) {
     ui.tasting.step = sn.modal.slice('tasting:'.length);
@@ -236,6 +243,9 @@ window.addEventListener('popstate', (e) => {
   render();
 });
 
+const needsReview = (w) => regionNeedsReview(w) || grapeNeedsReview(w);
+const reviewCount = () => state.inventory.filter(needsReview).length;
+
 function render() {
   const focused = document.activeElement;
   const preserveSearch = focused && focused.id === 'search-input';
@@ -285,6 +295,12 @@ function render() {
         <span class="chevron">&rsaquo;</span>
       </button>
     </div>
+
+    ${
+      !ui.detailId && reviewCount() > 0
+        ? `<button class="review-banner" data-action="open-review"><span>&#9888; Streek of druif controleren bij ${reviewCount()} ${reviewCount() === 1 ? 'wijn' : 'wijnen'}</span><span>&rsaquo;</span></button>`
+        : ''
+    }
 
     ${
       !ui.detailId
@@ -348,6 +364,7 @@ function render() {
     ${pairingModalHTML(ui, state)}
     ${tastingHTML(ui)}
     ${lookupModalHTML(ui)}
+    ${reviewModalHTML(ui)}
   `;
 
   const tsBody = appEl.querySelector('.ts-body');
@@ -468,6 +485,7 @@ function submitWine() {
   }
 
   const wine = { country, region, estate, name, vintage, grapeVariety, color, sparkling, classification, quantity, price, notes };
+  wine.regionCustom = !!region && !regionNames(country).includes(region);
   if (ui.modalMode !== 'edit' && ui.newPhoto) wine.photoData = ui.newPhoto;
   if (ui.modalMode === 'edit') {
     updateWine(ui.editingId, wine);
@@ -492,7 +510,8 @@ async function enrichWineAsync(id) {
   if ((!wine.price || wine.price === 0) && data.estimatedPrice > 0) {
     updates.price = data.estimatedPrice;
   }
-  if (data.grapeVariety) updates.grapeVariety = data.grapeVariety;
+  const grapes = knownGrapeString(data.grapeVariety);
+  if (grapes) updates.grapeVariety = grapes;
   const verified = normalizeRegion(wine.country, data.region);
   if (verified) updates.region = verified;
   updateWine(id, updates);
@@ -678,17 +697,86 @@ async function handleLookupPhoto(file) {
   render();
 }
 
+
+// ---------------------------------------------------------------------------
+// Druivenkeuze en controle van streek/druif
+// ---------------------------------------------------------------------------
+const grapeTokens = (value) => {
+  const { known, unknown } = parseGrapes(value);
+  return [...known, ...unknown];
+};
+
+function applyGrapeChange(picker, fn) {
+  const ctx = picker.dataset.ctx;
+  if (ctx === 'form') {
+    const hidden = document.getElementById('f-grape');
+    const next = fn(grapeTokens(hidden.value)).join(', ');
+    hidden.value = next;
+    picker.innerHTML = grapePickerInner(next);
+  } else if (ctx === 'batch') {
+    const item = ui.batchItems[Number(picker.dataset.index)];
+    item.grapeVariety = fn(grapeTokens(item.grapeVariety)).join(', ');
+    render();
+  } else if (ctx === 'review') {
+    const row = ui.review.rows[Number(picker.dataset.index)];
+    row.grapeVariety = fn(grapeTokens(row.grapeVariety)).join(', ');
+    render();
+  }
+}
+
+function openReview() {
+  ui.review = {
+    rows: state.inventory.filter(needsReview).map((w) => ({
+      id: w.id,
+      name: w.name,
+      estate: w.estate,
+      vintage: w.vintage,
+      country: w.country,
+      region: w.region,
+      grapeVariety: w.grapeVariety || '',
+    })),
+  };
+  render();
+}
+
+function saveReview() {
+  for (const row of ui.review.rows) {
+    const custom = !!row.region && !regionNames(row.country).includes(row.region);
+    updateWine(row.id, { country: row.country, region: row.region, grapeVariety: row.grapeVariety, regionCustom: custom });
+  }
+  ui.review = null;
+  render();
+}
+
 appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
 
-  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing' || action === 'tasting-dismiss-backdrop' || action === 'lookup-backdrop') {
+  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing' || action === 'tasting-dismiss-backdrop' || action === 'lookup-backdrop' || action === 'review-backdrop') {
     if (e.target !== el) return; // click landed inside the modal, not on the backdrop itself
   }
 
   if (action === 'tasting-dismiss-backdrop') {
     if (ui.tasting) closeTasting();
+    return;
+  }
+  if (action === 'grape-remove') {
+    const picker = el.closest('.grape-picker');
+    if (picker) applyGrapeChange(picker, (list) => list.filter((x) => x !== el.dataset.value));
+    return;
+  }
+  if (action === 'open-review') {
+    openReview();
+    return;
+  }
+  if (action === 'review-close' || action === 'review-backdrop') {
+    ui.review = null;
+    render();
+    return;
+  }
+  if (action === 'review-save') {
+    saveReview();
     return;
   }
   if (action === 'lookup-backdrop' || action === 'lookup-close') {
@@ -825,6 +913,7 @@ appEl.addEventListener('click', (e) => {
     case 'submit-batch':
       ui.batchItems.forEach((b) => {
         if (!b.estate || !b.name) return;
+        b.regionCustom = !!b.region && !regionNames(b.country).includes(b.region);
         const { wine: added, isNew } = addWine(b);
         if (isNew && !added.description) {
           enrichWineAsync(added.id);
@@ -917,6 +1006,26 @@ appEl.addEventListener('change', (e) => {
     const file = t.files && t.files[0];
     t.value = '';
     if (file) handleWinePhotoFile(file);
+    return;
+  }
+  if (t.classList && t.classList.contains('grape-add')) {
+    let v = t.value;
+    const picker = t.closest('.grape-picker');
+    if (!v || !picker) return;
+    if (v === '__other') v = (window.prompt('Welke druif? (die niet in de lijst staat)') || '').trim();
+    if (v) applyGrapeChange(picker, (list) => (list.includes(v) ? list : [...list, v]));
+    else applyGrapeChange(picker, (list) => list);
+    return;
+  }
+  if (t.dataset && t.dataset.reviewField && ui.review) {
+    const row = ui.review.rows[Number(t.dataset.index)];
+    if (t.dataset.reviewField === 'country') {
+      row.country = t.value;
+      row.region = normalizeRegion(row.country, row.region);
+    } else {
+      row.region = t.value === OTHER ? askCustomRegion() || '' : t.value;
+    }
+    render();
     return;
   }
   if (t.id === 'f-country') {

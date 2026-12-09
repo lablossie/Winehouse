@@ -2,6 +2,7 @@ import { DEFAULT_WINES } from './data/seedWines.js';
 import { generateId } from './utils.js';
 import { authHeaders } from './auth.js';
 import { cleanWineRegion } from './regions.js';
+import { cleanWineGrapes } from './grapes.js';
 import { savePhoto, removePhoto } from './photos.js';
 
 const STORAGE_KEY = 'winecellar-data';
@@ -69,7 +70,10 @@ function loadLocal() {
 // Slaat alleen op als er echt iets veranderd is.
 function cleanupRegions() {
   let changed = false;
-  for (const w of state.inventory) if (cleanWineRegion(w)) changed = true;
+  for (const w of state.inventory) {
+    if (cleanWineRegion(w)) changed = true;
+    if (cleanWineGrapes(w)) changed = true;
+  }
   if (changed) persist();
   return changed;
 }
@@ -141,6 +145,7 @@ export async function refreshFromServer() {
 function normalizeWine(w) {
   const { photoData, ...clean } = w; // de foto zelf hoort niet in de voorraadlijst
   cleanWineRegion(clean);
+  cleanWineGrapes(clean);
   return {
     ...clean,
     quantity: Math.max(0, Number(w.quantity) || 0),

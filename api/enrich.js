@@ -1,3 +1,4 @@
+import { grapePromptList, knownGrapeString } from '../js/grapes.js';
 import { regionListForPrompt, normalizeCountry, normalizeRegion } from '../js/regions.js';
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const MODEL = 'claude-haiku-4-5';
@@ -135,7 +136,7 @@ export default async function handler(req, res) {
         ? parsed.flavorProfile.filter((s) => typeof s === 'string').map(stripCiteTags)
         : [],
       estimatedPrice: Number.isFinite(estimatedPrice) && estimatedPrice > 0 ? estimatedPrice : 0,
-      grapeVariety: stripCiteTags(typeof parsed.grapeVariety === 'string' ? parsed.grapeVariety : ''),
+      grapeVariety: knownGrapeString(stripCiteTags(typeof parsed.grapeVariety === 'string' ? parsed.grapeVariety : '')),
       region: normalizeRegion(normalizeCountry(country) || 'Overig', stripCiteTags(typeof parsed.region === 'string' ? parsed.region : '')),
     });
   } catch (e) {
