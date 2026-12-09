@@ -18,6 +18,9 @@ import { ensureUnlocked } from './auth.js';
 import { onPhotosChanged, makeThumbnail, fileToDataUrl, photoSrc } from './photos.js';
 import { photoSlotHTML } from './render/modal.js';
 import { tastingHTML } from './render/tastingModal.js';
+import { lookupModalHTML } from './render/lookupModal.js';
+import { renderSearchResults } from './render/searchResults.js';
+import { searchWines, matchRecognized } from './search.js';
 import { typeForColor, normalizeTasting, groupsFor } from './tasting.js';
 import { OTHER, normalizeRegion, regionOptionsHTML } from './regions.js';
 
@@ -36,6 +39,7 @@ const ui = {
   batchItems: [],
   newPhoto: '',
   tasting: null, // proefnotitie in uitvoering (zie openTasting)
+  lookup: null, // zoekresultaat van een fles-foto (zie handleLookupPhoto)
   detailId: null,
   pairingModalOpen: false,
   pairingQuery: '',
@@ -56,36 +60,56 @@ function totalValue() {
 }
 
 // ---------------------------------------------------------------------------
-// Terugknop (Android) — elke "stap" in de app (tabblad, land/streek/domein,
-// wijn-detail, popups) is een stap in de browsergeschiedenis. Terug = 1 stap
-// terug. Op het beginscherm moet je twee keer kort na elkaar terug drukken om
-// de app te sluiten.
+// Terugknop (Android)
+// Terug = één stap omhoog in de opbouw van de app, niet "naar waar je net was":
+//   wijn -> producent -> streek -> land -> alle landen -> (twee keer) afsluiten.
+// Elk scherm heeft een keten van "ouders". De browsergeschiedenis wordt steeds
+// gelijkgetrokken met die keten, zodat de terugknop precies één ouder omhoog gaat.
 // ---------------------------------------------------------------------------
-let histStack = []; // index 0 = "afsluit-wachtpost", index 1 = beginscherm, daarna dieper
+let histStack = []; // index 0 = "afsluit-wachtpost", daarna de keten van het huidige scherm
+let internalNav = null; // wachtende, door de app zelf gestarte history.go()
 let exitArmedAt = 0;
 let toastEl = null;
 
-function currentSnapshot() {
-  const modal = ui.tasting
-    ? 'tasting:' + ui.tasting.step
-    : ui.modalOpen || ui.batchModalOpen
-    ? ui.modalMode === 'edit'
-      ? 'edit:' + ui.editingId
-      : 'add'
-    : ui.pairingModalOpen
-    ? 'pairing'
-    : '';
-  return {
-    activeTab: ui.activeTab,
-    level: state.nav.level,
-    country: state.nav.country,
-    region: state.nav.region,
-    estate: state.nav.estate,
-    detailId: ui.detailId,
-    modal,
-  };
-}
+const ROOT_SNAP = { activeTab: 'stock', level: 'country', country: null, region: null, estate: null, detailId: null, modal: '' };
 const snapKey = (sn) => [sn.activeTab, sn.level, sn.country, sn.region, sn.estate, sn.detailId, sn.modal].join('|');
+
+function tastingChainSteps(t) {
+  const order = ['1', '2', '3', '4'];
+  if (t.step === 'start') return ['start'];
+  if (t.step === 'quick') return t.fromStart ? ['start', 'quick'] : ['quick'];
+  const steps = t.fromStart ? ['start'] : [];
+  const upTo = t.step === '3b' ? ['1', '2', '3', '3b'] : order.slice(0, order.indexOf(t.step) + 1);
+  return steps.concat(upTo);
+}
+
+/** De keten van schermen (van "alle landen" tot het huidige scherm). */
+function currentChain() {
+  const chain = [{ ...ROOT_SNAP }];
+  if (ui.activeTab === 'stock') {
+    const n = state.nav;
+    const at = (level, extra) => ({ ...ROOT_SNAP, level, ...extra });
+    if (n.level === 'other') chain.push(at('other'));
+    if (n.level === 'region' || n.level === 'estate' || n.level === 'wines') chain.push(at('region', { country: n.country }));
+    if (n.level === 'estate' || n.level === 'wines') chain.push(at('estate', { country: n.country, region: n.region }));
+    if (n.level === 'wines') chain.push(at('wines', { country: n.country, region: n.region, estate: n.estate }));
+  } else {
+    chain.push({ ...ROOT_SNAP, activeTab: ui.activeTab });
+  }
+  if (ui.detailId) chain.push({ ...chain[chain.length - 1], detailId: ui.detailId });
+  const last = chain[chain.length - 1];
+  const withModal = (m) => chain.push({ ...last, modal: m });
+  if (ui.tasting) {
+    tastingChainSteps(ui.tasting).forEach((st) => withModal('tasting:' + st));
+  } else if (ui.modalOpen || ui.batchModalOpen) {
+    withModal(ui.modalMode === 'edit' ? 'edit:' + ui.editingId : 'add');
+  } else if (ui.pairingModalOpen) {
+    withModal('pairing');
+  } else if (ui.lookup) {
+    withModal('lookup');
+  }
+  return chain;
+}
 
 function showExitToast() {
   if (!toastEl) {
@@ -115,6 +139,7 @@ function applySnapshot(sn) {
   ui.pairingModalOpen = false;
   ui.pairingStatus = null;
   ui.pairingResults = [];
+  ui.lookup = null;
   // Terug binnen een proefnotitie: naar de vorige stap, niet meteen afsluiten.
   if (sn.modal && sn.modal.startsWith('tasting:') && ui.tasting) {
     ui.tasting.step = sn.modal.slice('tasting:'.length);
@@ -123,71 +148,92 @@ function applySnapshot(sn) {
   }
 }
 
+function pushEntries(entries) {
+  for (const sn of entries) {
+    histStack.push(sn);
+    history.pushState({ d: histStack.length - 1 }, '');
+  }
+}
+
 function syncHistory() {
-  const sn = currentSnapshot();
-  const key = snapKey(sn);
+  if (internalNav) return; // wachten tot de eigen history.go() klaar is
+  const chain = currentChain();
   if (histStack.length === 0) {
     try {
       history.replaceState({ d: 0 }, '');
-      history.pushState({ d: 1 }, '');
     } catch (e) {
       return;
     }
-    histStack = [null, sn];
+    histStack = [null];
+    pushEntries(chain);
     return;
   }
+  // Hoeveel schermen aan het begin van de keten staan al in de geschiedenis?
+  let common = 0;
+  while (common < chain.length && common + 1 < histStack.length && snapKey(histStack[common + 1]) === snapKey(chain[common])) common++;
   const top = histStack.length - 1;
-  if (histStack[top] && snapKey(histStack[top]) === key) {
-    histStack[top] = sn;
+  const stale = top - common; // entries die niet meer in de keten zitten
+  const rest = chain.slice(common);
+  if (stale === 0 && rest.length === 0) {
+    histStack[top] = chain[chain.length - 1];
     return;
   }
-  // Staat dit scherm al eerder in de stapel? Dan gaan we daar naartoe terug
-  // (bv. het sluiten van een popup of terug naar het beginscherm).
-  for (let j = top - 1; j >= 1; j--) {
-    if (snapKey(histStack[j]) === key) {
-      histStack = histStack.slice(0, j + 1);
-      histStack[j] = sn;
-      history.go(j - top);
-      return;
-    }
+  if (stale === 0) {
+    pushEntries(rest);
+    return;
   }
-  histStack.push(sn);
-  history.pushState({ d: histStack.length - 1 }, '');
+  // Eerst terug naar het gemeenschappelijke scherm, daarna (als dat nodig is) de rest erop zetten.
+  const pending = { rest, to: common };
+  internalNav = pending;
+  setTimeout(() => {
+    if (internalNav === pending) {
+      internalNav = null; // popstate bleef uit: stapel opnieuw opbouwen
+      histStack = histStack.slice(0, pending.to + 1);
+      syncHistory();
+    }
+  }, 600);
+  history.go(-stale);
 }
 
 window.addEventListener('popstate', (e) => {
   if (histStack.length === 0) return;
   const d = e.state && typeof e.state.d === 'number' ? e.state.d : 0;
+
+  if (internalNav) {
+    const pending = internalNav;
+    internalNav = null;
+    histStack = histStack.slice(0, d + 1);
+    pushEntries(pending.rest);
+    syncHistory(); // voor het geval er ondertussen iets veranderd is
+    return;
+  }
+
   const top = histStack.length - 1;
   if (d > top) {
     history.go(top - d); // vooruit-knop: terug naar waar we waren
     return;
   }
   if (d === 0) {
-    // Op het beginscherm op terug gedrukt.
+    // Op het beginscherm op terug gedrukt: twee keer kort na elkaar sluit de app.
     const now = Date.now();
     if (now - exitArmedAt < 2000) {
       exitArmedAt = 0;
-      history.back(); // echt afsluiten
+      history.back();
       return;
     }
     exitArmedAt = now;
     showExitToast();
     histStack = histStack.slice(0, 2);
     history.pushState({ d: 1 }, '');
-    if (snapKey(histStack[1]) !== snapKey(currentSnapshot())) {
+    if (snapKey(histStack[1]) !== snapKey(currentChain()[0]) || currentChain().length > 1) {
       applySnapshot(histStack[1]);
       render();
     }
     return;
   }
   histStack = histStack.slice(0, d + 1);
-  const target = histStack[d];
-  if (snapKey(target) !== snapKey(currentSnapshot())) {
-    applySnapshot(target);
-    histStack[d] = currentSnapshot();
-    render();
-  }
+  applySnapshot(histStack[d]);
+  render();
 });
 
 function render() {
@@ -240,6 +286,18 @@ function render() {
       </button>
     </div>
 
+    ${
+      !ui.detailId
+        ? `<div class="searchrow">
+      <input class="search-input" id="search-input" type="text" enterkeyhint="search" autocomplete="off" placeholder="Zoek een wijn: naam, domein, druif…" value="${escapeHtml(ui.searchQuery)}">
+      <label class="search-cam ${ui.lookup && ui.lookup.status === 'busy' ? 'busy' : ''}" title="Zoek met een foto van de fles" aria-label="Zoek met een foto van de fles">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>
+        <input type="file" accept="image/*" data-lookup-photo>
+      </label>
+    </div>`
+        : ''
+    }
+
     <div class="tabs">
       <button class="tab-add-btn" data-action="go-home" title="Terug naar start">
         <svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9a1 1 0 0 0 1 1H9v-5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v5h2.5a1 1 0 0 0 1-1v-9"/></svg>
@@ -262,6 +320,8 @@ function render() {
               state.inventory.find((w) => w.id === ui.detailId),
               historyForWine(state.inventory.find((w) => w.id === ui.detailId) || {})
             )
+          : ui.searchQuery.trim() !== ''
+          ? renderSearchResults(state, ui.searchQuery)
           : `
         ${ui.activeTab === 'stock' ? renderVoorraad(state, ui.searchQuery, ui.colorFilter, ui.sortBy) : ''}
         ${ui.activeTab === 'recent' ? renderRecentlyAdded(state) : ''}
@@ -287,6 +347,7 @@ function render() {
     ${batchModalHTML(ui)}
     ${pairingModalHTML(ui, state)}
     ${tastingHTML(ui)}
+    ${lookupModalHTML(ui)}
   `;
 
   const tsBody = appEl.querySelector('.ts-body');
@@ -587,17 +648,68 @@ function handleTastingAction(action, el) {
   render();
 }
 
+
+// ---------------------------------------------------------------------------
+// Fles zoeken met een foto: herkennen, koppelen aan de voorraad, openen
+// ---------------------------------------------------------------------------
+function showWine(wine) {
+  ui.lookup = null;
+  ui.searchQuery = '';
+  ui.activeTab = 'stock';
+  setNav('wines', wine.country, wine.region, wine.estate);
+  ui.detailId = wine.id;
+  render();
+}
+
+async function handleLookupPhoto(file) {
+  ui.lookup = { status: 'busy' };
+  render();
+  try {
+    const items = await recognizeFromPhotos([file], 'label');
+    const results = items.map((item) => ({ item, ...matchRecognized(state.inventory, item) }));
+    if (results.length === 1 && results[0].auto) {
+      showWine(results[0].auto);
+      return;
+    }
+    ui.lookup = { status: 'done', results: results.map((r) => ({ item: r.item, wines: r.wines })) };
+  } catch (e) {
+    ui.lookup = { status: 'err', message: e.message || 'Herkennen is mislukt.' };
+  }
+  render();
+}
+
 appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
 
-  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing' || action === 'tasting-dismiss-backdrop') {
+  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing' || action === 'tasting-dismiss-backdrop' || action === 'lookup-backdrop') {
     if (e.target !== el) return; // click landed inside the modal, not on the backdrop itself
   }
 
   if (action === 'tasting-dismiss-backdrop') {
     if (ui.tasting) closeTasting();
+    return;
+  }
+  if (action === 'lookup-backdrop' || action === 'lookup-close') {
+    ui.lookup = null;
+    render();
+    return;
+  }
+  if (action === 'lookup-open') {
+    const w = state.inventory.find((x) => x.id === el.dataset.id);
+    if (w) showWine(w);
+    return;
+  }
+  if (action === 'lookup-add') {
+    const r = ui.lookup && ui.lookup.results && ui.lookup.results[Number(el.dataset.index)];
+    if (r) {
+      ui.batchItems = [toDraftItem(r.item)];
+      ui.lookup = null;
+      ui.modalOpen = false;
+      ui.batchModalOpen = true;
+      render();
+    }
     return;
   }
   if (action.startsWith('tasting-') && ui.tasting) {
@@ -795,6 +907,12 @@ onPhotosChanged(() => {
 
 appEl.addEventListener('change', (e) => {
   const t = e.target;
+  if (t.type === 'file' && t.hasAttribute('data-lookup-photo')) {
+    const file = t.files && t.files[0];
+    t.value = '';
+    if (file) handleLookupPhoto(file);
+    return;
+  }
   if (t.type === 'file' && t.hasAttribute('data-wine-photo')) {
     const file = t.files && t.files[0];
     t.value = '';
@@ -838,6 +956,13 @@ appEl.addEventListener('change', (e) => {
 });
 
 appEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'search-input') {
+    e.preventDefault();
+    const found = searchWines(state.inventory, ui.searchQuery);
+    if (found.length === 1) showWine(found[0]);
+    else e.target.blur(); // toetsenbord weg, zodat je de lijst ziet
+    return;
+  }
   if (e.key === 'Enter' && e.target.id === 'pairing-input') {
     e.preventDefault();
     handlePairingSubmit();

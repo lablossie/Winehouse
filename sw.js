@@ -1,4 +1,4 @@
-const CACHE_NAME = 'winecellar-v8-nl';
+const CACHE_NAME = 'winecellar-v9-nl';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -32,6 +32,9 @@ const ASSETS = [
   './js/regions.js',
   './js/photos.js',
   './js/tasting.js',
+  './js/search.js',
+  './js/render/lookupModal.js',
+  './js/render/searchResults.js',
   './js/render/tastingModal.js',
   './js/render/tastingView.js',
 ];

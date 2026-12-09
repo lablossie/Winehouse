@@ -38,8 +38,8 @@ function dashboardHTML(inventory) {
   return `<div class="pie-section">${country}${color ? `<div class="pie-divider"></div>${color}` : ''}</div>`;
 }
 
-function searchBarHTML(searchQuery) {
-  return `<input class="search-input" id="search-input" type="text" placeholder="Zoek op naam, domein of druivenras…" value="${escapeHtml(searchQuery)}">`;
+function searchBarHTML() {
+  return ''; // de zoekbalk staat bovenaan de app (zoekt in alle wijnen)
 }
 
 function backBtnHTML(level, country, region) {
@@ -67,22 +67,6 @@ function breadcrumbHTML(nav) {
 export function renderVoorraad(state, searchQuery, colorFilter, sortBy) {
   const bar = searchBarHTML(searchQuery);
   const inventory = state.inventory;
-
-  if (searchQuery.trim() !== '') {
-    const q = searchQuery.trim().toLowerCase();
-    const matches = inventory.filter(
-      (w) =>
-        w.name.toLowerCase().includes(q) ||
-        w.estate.toLowerCase().includes(q) ||
-        (w.grapeVariety || '').toLowerCase().includes(q) ||
-        w.region.toLowerCase().includes(q) ||
-        w.country.toLowerCase().includes(q)
-    );
-    if (matches.length === 0) {
-      return bar + `<div class="empty-state"><div class="glyph">&#128269;</div><p>Geen wijnen gevonden voor "${escapeHtml(searchQuery)}".</p></div>`;
-    }
-    return bar + matches.map((w) => cardHTML(w, true)).join('');
-  }
 
   const nav = state.nav;
   if (inventory.length === 0) {
