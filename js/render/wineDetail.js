@@ -1,6 +1,7 @@
 import { escapeHtml, formatEuro } from '../utils.js';
 import { ripeningInfo } from '../model.js';
 import { photoSrc } from '../photos.js';
+import { hasTasting, tastingCardHTML, addTastingButtonHTML } from './tastingView.js';
 
 function hasClassification(classification) {
   return !!classification && !/not stated/i.test(classification);
@@ -15,7 +16,7 @@ function infoRow(label, value) {
   return `<div class="info-row"><div class="info-row-label">${escapeHtml(label)}</div><div class="info-row-value">${escapeHtml(value)}</div></div>`;
 }
 
-export function renderWineDetail(wine) {
+export function renderWineDetail(wine, history) {
   if (!wine) return '';
   const r = ripeningInfo(wine);
   const hasNotes = !!(wine.description || (wine.flavorProfile && wine.flavorProfile.length));
@@ -68,6 +69,13 @@ export function renderWineDetail(wine) {
     }
 
     ${!hasNotes ? `<div class="detail-empty" style="margin-top:8px;">Nog geen extra informatie over deze wijn online gevonden.</div>` : ''}
+
+    ${
+      history && history.length
+        ? `<div class="detail-label" style="margin-top:24px;">Mijn proefnotities</div>
+           ${history.map((h) => (hasTasting(h) ? tastingCardHTML(h, false) : `<div class="tv-card tv-card-empty"><span class="tv-date">${escapeHtml(h.date)}</span>${addTastingButtonHTML(h)}</div>`)).join('')}`
+        : ''
+    }
 
     <button class="btn-secondary" style="width:100%; margin-top:22px;" data-action="open-edit" data-id="${escapeHtml(wine.id)}">Wijn bewerken</button>
   `;

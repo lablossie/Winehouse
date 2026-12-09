@@ -1,4 +1,4 @@
-const CACHE_NAME = 'winecellar-v7-nl';
+const CACHE_NAME = 'winecellar-v8-nl';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -31,6 +31,9 @@ const ASSETS = [
   './js/render/pairingModal.js',
   './js/regions.js',
   './js/photos.js',
+  './js/tasting.js',
+  './js/render/tastingModal.js',
+  './js/render/tastingView.js',
 ];
 
 self.addEventListener('install', (event) => {

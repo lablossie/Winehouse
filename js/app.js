@@ -1,4 +1,4 @@
-import { state, loadState, refreshFromServer, attachPhoto, clearPhoto, adjustCount, markDrunk, addWine, updateWine, deleteWine, resetData, setNav, setOwnerName } from './state.js';
+import { state, loadState, refreshFromServer, saveTasting, historyForWine, attachPhoto, clearPhoto, adjustCount, markDrunk, addWine, updateWine, deleteWine, resetData, setNav, setOwnerName } from './state.js';
 import { sumBottles, escapeHtml } from './utils.js';
 import { ripeningInfo } from './model.js';
 import { renderVoorraad } from './render/voorraad.js';
@@ -17,6 +17,8 @@ import { fetchWineEnrichment } from './wineEnrich.js';
 import { ensureUnlocked } from './auth.js';
 import { onPhotosChanged, makeThumbnail, fileToDataUrl, photoSrc } from './photos.js';
 import { photoSlotHTML } from './render/modal.js';
+import { tastingHTML } from './render/tastingModal.js';
+import { typeForColor, normalizeTasting, groupsFor } from './tasting.js';
 import { OTHER, normalizeRegion, regionOptionsHTML } from './regions.js';
 
 const ui = {
@@ -33,6 +35,7 @@ const ui = {
   batchModalOpen: false,
   batchItems: [],
   newPhoto: '',
+  tasting: null, // proefnotitie in uitvoering (zie openTasting)
   detailId: null,
   pairingModalOpen: false,
   pairingQuery: '',
@@ -63,7 +66,15 @@ let exitArmedAt = 0;
 let toastEl = null;
 
 function currentSnapshot() {
-  const modal = ui.modalOpen || ui.batchModalOpen ? (ui.modalMode === 'edit' ? 'edit:' + ui.editingId : 'add') : ui.pairingModalOpen ? 'pairing' : '';
+  const modal = ui.tasting
+    ? 'tasting:' + ui.tasting.step
+    : ui.modalOpen || ui.batchModalOpen
+    ? ui.modalMode === 'edit'
+      ? 'edit:' + ui.editingId
+      : 'add'
+    : ui.pairingModalOpen
+    ? 'pairing'
+    : '';
   return {
     activeTab: ui.activeTab,
     level: state.nav.level,
@@ -104,6 +115,12 @@ function applySnapshot(sn) {
   ui.pairingModalOpen = false;
   ui.pairingStatus = null;
   ui.pairingResults = [];
+  // Terug binnen een proefnotitie: naar de vorige stap, niet meteen afsluiten.
+  if (sn.modal && sn.modal.startsWith('tasting:') && ui.tasting) {
+    ui.tasting.step = sn.modal.slice('tasting:'.length);
+  } else {
+    ui.tasting = null;
+  }
 }
 
 function syncHistory() {
@@ -184,6 +201,9 @@ function render() {
   const value = totalValue();
   const valueLabel = value >= 1000 ? `€${(value / 1000).toFixed(1)}k` : `€${value.toFixed(0)}`;
 
+  const oldTsBody = appEl.querySelector('.ts-body');
+  const tsScroll = oldTsBody && ui.tasting ? { step: ui.tasting.step, top: oldTsBody.scrollTop } : null;
+
   appEl.innerHTML = `
     <div class="header">
       <p class="eyebrow">Wijncollectie</p>
@@ -238,7 +258,10 @@ function render() {
     <div class="content">
       ${
         ui.detailId
-          ? renderWineDetail(state.inventory.find((w) => w.id === ui.detailId))
+          ? renderWineDetail(
+              state.inventory.find((w) => w.id === ui.detailId),
+              historyForWine(state.inventory.find((w) => w.id === ui.detailId) || {})
+            )
           : `
         ${ui.activeTab === 'stock' ? renderVoorraad(state, ui.searchQuery, ui.colorFilter, ui.sortBy) : ''}
         ${ui.activeTab === 'recent' ? renderRecentlyAdded(state) : ''}
@@ -263,7 +286,11 @@ function render() {
     ${modalHTML(ui, state)}
     ${batchModalHTML(ui)}
     ${pairingModalHTML(ui, state)}
+    ${tastingHTML(ui)}
   `;
+
+  const tsBody = appEl.querySelector('.ts-body');
+  if (tsBody && tsScroll && tsScroll.step === ui.tasting.step) tsBody.scrollTop = tsScroll.top;
 
   if (preserveSearch) {
     const el = document.getElementById('search-input');
@@ -454,16 +481,134 @@ function exportCSV() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+
+// ---------------------------------------------------------------------------
+// Proefnotitie (kijken, ruiken, proeven, oordeel)
+// ---------------------------------------------------------------------------
+const TASTING_PREV = { 1: 'start', 2: '1', 3: '2', '3b': '3', 4: '3', quick: 'start' };
+const TASTING_NEXT = { 1: '2', 2: '3', 3: '4' };
+
+function openTasting(historyId, step) {
+  const entry = state.history.find((h) => h.id === historyId);
+  if (!entry) return;
+  const wine = state.inventory.find((w) => w.id === entry.wineId);
+  const type = entry.tasting && entry.tasting.appearance && entry.tasting.appearance.type ? entry.tasting.appearance.type : typeForColor(entry.color || (wine && wine.color));
+  ui.tasting = {
+    historyId,
+    step,
+    fromStart: step === 'start',
+    label: `${entry.name} · ${entry.vintage}`,
+    groupKey: null,
+    ...normalizeTasting(entry.tasting, type),
+  };
+  render();
+}
+
+function setTastingValue(path, value, el) {
+  const t = ui.tasting;
+  const [section, key] = path.split('.');
+  if (section === 'appearance' && key === 'type') {
+    if (t.appearance.type !== value) {
+      t.appearance.type = value;
+      t.appearance.color = '';
+      t.nose.aromas = [];
+      t.palate.aromas = [];
+      t.groupKey = null;
+    }
+    return;
+  }
+  if (key === 'rating') {
+    const n = Number(value);
+    t.conclusion.rating = t.conclusion.rating === n ? 0 : n;
+    return;
+  }
+  // nog een keer op dezelfde keuze tikken haalt hem weg
+  t[section][key] = t[section][key] === value ? '' : value;
+}
+
+function tastingData() {
+  const { appearance, nose, palate, conclusion } = ui.tasting;
+  return { appearance, nose, palate, conclusion };
+}
+
+function closeTasting() {
+  ui.tasting = null;
+  render();
+}
+
+function handleTastingAction(action, el) {
+  const t = ui.tasting;
+  switch (action) {
+    case 'tasting-begin':
+      t.step = '1';
+      break;
+    case 'tasting-quick':
+      t.step = 'quick';
+      break;
+    case 'tasting-dismiss':
+      closeTasting();
+      return;
+    case 'tasting-prev': {
+      const prev = TASTING_PREV[t.step];
+      if (!prev || (prev === 'start' && !t.fromStart)) {
+        closeTasting();
+        return;
+      }
+      t.step = prev;
+      break;
+    }
+    case 'tasting-next':
+      t.step = TASTING_NEXT[t.step] || t.step;
+      break;
+    case 'tasting-wheel':
+      t.step = '3b';
+      break;
+    case 'tasting-set':
+      setTastingValue(el.dataset.path, el.dataset.value, el);
+      break;
+    case 'tasting-group':
+      t.groupKey = el.dataset.value;
+      break;
+    case 'tasting-aroma': {
+      const list = t[el.dataset.list].aromas;
+      const v = el.dataset.value;
+      const i = list.indexOf(v);
+      if (i >= 0) list.splice(i, 1);
+      else list.push(v);
+      break;
+    }
+    case 'tasting-save':
+      saveTasting(t.historyId, tastingData());
+      closeTasting();
+      return;
+    default:
+      return;
+  }
+  render();
+}
+
 appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const action = el.dataset.action;
 
-  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing') {
+  if (action === 'backdrop-close' || action === 'backdrop-close-batch' || action === 'backdrop-close-pairing' || action === 'tasting-dismiss-backdrop') {
     if (e.target !== el) return; // click landed inside the modal, not on the backdrop itself
   }
 
+  if (action === 'tasting-dismiss-backdrop') {
+    if (ui.tasting) closeTasting();
+    return;
+  }
+  if (action.startsWith('tasting-') && ui.tasting) {
+    handleTastingAction(action, el);
+    return;
+  }
+
   switch (action) {
+    case 'open-tasting':
+      openTasting(el.dataset.id, '1');
+      break;
     case 'set-tab':
       ui.activeTab = el.dataset.tab;
       ui.detailId = null;
@@ -478,10 +623,12 @@ appEl.addEventListener('click', (e) => {
       adjustCount(el.dataset.id, Number(el.dataset.delta));
       render();
       break;
-    case 'drink':
-      markDrunk(el.dataset.id);
+    case 'drink': {
+      const entry = markDrunk(el.dataset.id);
       render();
+      if (entry) openTasting(entry.id, 'start');
       break;
+    }
     case 'go-home':
       ui.activeTab = 'stock';
       ui.searchQuery = '';
@@ -596,6 +743,10 @@ appEl.addEventListener('click', (e) => {
 });
 
 appEl.addEventListener('input', (e) => {
+  if (e.target.id === 'ts-note' && ui.tasting) {
+    ui.tasting.conclusion.note = e.target.value;
+    return;
+  }
   if (e.target.id === 'search-input') {
     ui.searchQuery = e.target.value;
     render();

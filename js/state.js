@@ -162,21 +162,43 @@ export function adjustCount(id, delta) {
 
 export function markDrunk(id) {
   const item = state.inventory.find((w) => w.id === id);
-  if (!item || item.quantity <= 0) return;
+  if (!item || item.quantity <= 0) return null;
   item.quantity -= 1;
   const dateStr = new Date().toLocaleDateString('nl-NL', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  state.history.unshift({
+  const entry = {
     id: generateId('h'),
+    wineId: item.id,
     estate: item.estate,
     name: item.name,
     vintage: item.vintage,
+    country: item.country,
+    region: item.region,
+    color: item.color,
     date: dateStr,
-  });
+  };
+  state.history.unshift(entry);
   if (item.quantity === 0) {
     state.inventory = state.inventory.filter((w) => w.id !== id);
     if (item.hasPhoto) removePhoto(id);
   }
   persist();
+  return entry;
+}
+
+/** Bewaart (of vervangt) de proefnotitie bij een gedronken fles. */
+export function saveTasting(historyId, tasting) {
+  const entry = state.history.find((h) => h.id === historyId);
+  if (!entry) return false;
+  entry.tasting = tasting;
+  persist();
+  return true;
+}
+
+/** Proefnotities (gedronken flessen) die bij een wijn horen, nieuwste eerst. */
+export function historyForWine(wine) {
+  return state.history.filter(
+    (h) => h.wineId === wine.id || (!h.wineId && h.estate === wine.estate && h.name === wine.name && h.vintage === wine.vintage)
+  );
 }
 
 function setPhotoFields(item, dataUrl) {

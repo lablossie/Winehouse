@@ -1,4 +1,5 @@
 import { escapeHtml } from '../utils.js';
+import { hasTasting, tastingCardHTML, addTastingButtonHTML } from './tastingView.js';
 
 export function renderHistory(state) {
   if (state.history.length === 0) {
@@ -16,9 +17,12 @@ export function renderHistory(state) {
         ${byDate[date]
           .map(
             (h) => `
-          <div class="history-item">
-            <span class="hi-name">${escapeHtml(h.name)}</span>
-            <span class="hi-meta">${escapeHtml(h.estate)} · ${h.vintage}</span>
+          <div class="history-entry">
+            <div class="history-item">
+              <span class="hi-name">${escapeHtml(h.name)}</span>
+              <span class="hi-meta">${escapeHtml(h.estate)} · ${h.vintage}</span>
+            </div>
+            ${hasTasting(h) ? tastingCardHTML(h, false) : addTastingButtonHTML(h)}
           </div>
         `
           )
